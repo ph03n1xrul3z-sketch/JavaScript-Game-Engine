@@ -5,7 +5,7 @@
   let started = false;
 
   const INTRO_MUSIC = 'assets/audio/intro.mp3';
-  const MENU_LOGO   = 'assets/graphics/logo_rebound.png'; // anpassen falls nötig
+  const MENU_LOGO   = 'assets/graphics/logo_rebound.png';
 
   const ITEMS = [
     { id: 'start',    label: 'Start Game' },
@@ -15,45 +15,16 @@
   ];
   let sel = 0;
 
-  // --- Neu: zentrale Input-Nutzung wenn vorhanden ---
-  let usingInput = false;
-  let unsubs = [];
-
-  // ---------- Helper ----------
-  function btn(gp, i, threshold = 0.5) {
-    const b = gp && gp.buttons && gp.buttons[i];
-    return !!(b && (b.pressed || b.value > threshold));
-  }
-  function anyBtn(gp, indices, threshold = 0.5) {
-    for (const i of indices) if (btn(gp, i, threshold)) return true;
-    return false;
-  }
-
-  // --- Neu: Audio-Bridge (Options-Einstellungen anwenden) ---
-  function applyAudioVolume(vol) {
-    try { if (Audio.setMasterVolume) return Audio.setMasterVolume(vol); } catch {}
-    try { if (Audio.setVolume)       return Audio.setVolume(vol); } catch {}
-    try { if (Audio.setMusicVolume)  return Audio.setMusicVolume(vol); } catch {}
-  }
-  function applyAudioMute(m) {
-    try { if (Audio.setMuted) return Audio.setMuted(m); } catch {}
-    try { if (Audio.mute)     return Audio.mute(m); } catch {}
-    if (m) applyAudioVolume(0);
-  }
-
   // ---------- Styles ----------
   const styles = {
     root: `
-      position:absolute; inset:0; display:grid; place-items:center;
-      background: linear-gradient(180deg, rgba(0,0,0,0.15), rgba(0,0,0,0.35));
-      backdrop-filter: blur(0.5px);
+      position:absolute; inset:0; display:grid; place-items:center; background:#000;
     `,
     panel: `
-      display:flex; flex-direction:column; align-items:center; gap:22px;
-      padding:24px 28px; border-radius:16px;
-      background: rgba(0,0,0,0.25);
-      box-shadow: 0 10px 30px rgba(0,0,0,0.35), inset 0 0 0 1px rgba(255,255,255,0.06);
-      min-width:min(520px, 92vw);
+      position:relative; display:flex; flex-direction:column; align-items:center; gap:22px;
+      padding:36px 40px; width:100%; height:100%;
+      background: transparent;
+      margin-top: 150px;
     `,
     logo: `
       width:min(520px, 70vw); max-width:520px; height:auto; display:block;
@@ -61,28 +32,82 @@
       user-select:none; -webkit-user-drag:none;
     `,
     list: `
-      display:flex; flex-direction:column; width:100%; gap:10px; margin:6px 0 2px;
+      display:flex; flex-direction:column; width:100%; gap:18px; margin:20px 0 0;
     `,
     item: (active) => `
       display:flex; align-items:center; justify-content:center;
-      height:46px; border-radius:12px; cursor:pointer; user-select:none;
-      font: 600 16px/1.1 system-ui, Segoe UI, Roboto, Arial, sans-serif;
-      letter-spacing:.4px;
-      ${active
-        ? `background: linear-gradient(180deg, #1e2b3a, #14202c);
-           box-shadow: 0 0 0 2px #35c2ff, 0 10px 22px rgba(0,0,0,0.35);
-           color:#eaf6ff; transform: translateY(-1px);`
-        : `background: rgba(255,255,255,0.06);
-           box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
-           color:#d9d9d9;`}
-      transition: transform .08s ease, box-shadow .12s ease, background .12s ease;
-      text-shadow: ${active ? '0 1px 0 rgba(0,0,0,0.5)' : 'none'};
+      height:48px; cursor:pointer; user-select:none; position:relative;
+      font: 700 16px/1 "PressStart2P-Regular","Press Start 2P",monospace;
+      letter-spacing:.8px;
+      color:${active ? '#ffffff' : '#a9b4c7'};
+      text-shadow:${active ? '0 1px 0 rgba(0,0,0,.55), 0 0 10px rgba(53,194,255,.85), 0 0 20px rgba(53,194,255,.65)' : '0 1px 0 rgba(0,0,0,.45)'};
+    `,
+    screen: `
+      position:relative; width:1024px; height:768px; overflow:hidden;
+      background:#05070c; box-shadow: 0 0 0 1px rgba(255,255,255,.08) inset, 0 30px 80px rgba(0,0,0,.6);
+      image-rendering:pixelated;
+    `,
+    bg: `
+      position:absolute; inset:0; background:url('assets/graphics/menu.png') center/cover no-repeat; opacity:.12; pointer-events:none;
+    `,
+    scan: `
+      position:absolute; inset:0; pointer-events:none;
+      background:linear-gradient(rgba(0,0,0,0) 95%, rgba(0,0,0,.22) 100%);
+      background-size:100% 3px; mix-blend-mode:multiply; opacity:.38;
+    `,
+    vignette: `
+      position:absolute; inset:0; pointer-events:none;
+      background:radial-gradient(120% 90% at 50% 50%, #0000 0%, #0000 60%, rgba(0,0,0,.55) 100%);
+      mix-blend-mode:multiply;
     `,
     hint: `
-      color:#aab0b7; font: 13px/1.2 system-ui, Segoe UI, Roboto, Arial;
+      color:#c8d2e6; font: 12px/1.2 "PressStart2P-Regular","Press Start 2P",monospace;
       opacity:.9; text-align:center; margin-top:2px;
     `
   };
+
+  // ---------- SFX (WebAudio) ----------
+  let AC = null;
+  function ensureAC(){
+    if (!AC) { const Ctx = window.AudioContext || window.webkitAudioContext; try { AC = new Ctx(); } catch {} }
+    if (AC && AC.state === 'suspended') AC.resume().catch(()=>{});
+    return AC;
+  }
+  function sfxBlip(){
+    const ac = ensureAC(); if (!ac) return;
+    const t0 = ac.currentTime; const o = ac.createOscillator(); const g = ac.createGain();
+    o.type='square'; o.frequency.setValueAtTime(1180, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.18, t0+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+0.06);
+    o.connect(g).connect(ac.destination); o.start(t0); o.stop(t0+0.08);
+  }
+  function sfxBlob(){
+    const ac = ensureAC(); if (!ac) return;
+    const t0 = ac.currentTime; const o = ac.createOscillator(); const g = ac.createGain();
+    o.type='triangle'; o.frequency.setValueAtTime(420, t0);
+    o.frequency.exponentialRampToValueAtTime(220, t0+0.12);
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.exponentialRampToValueAtTime(0.25, t0+0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t0+0.16);
+    o.connect(g).connect(ac.destination); o.start(t0); o.stop(t0+0.18);
+  }
+
+  // ---------- Navigation Functions ----------
+  function moveUp() {
+    console.log('Menu: moveUp called, current sel:', sel);
+    setSel(sel - 1);
+  }
+
+  function moveDown() {
+    console.log('Menu: moveDown called, current sel:', sel);
+    setSel(sel + 1);
+  }
+
+  function activateCurrent() {
+    console.log('Menu: activateCurrent called, sel:', sel, 'item:', ITEMS[sel]);
+    activate(ITEMS[sel].id);
+  }
 
   // ---------- Render ----------
   function render() {
@@ -91,8 +116,11 @@
     node.className = 'state';
     node.style.cssText = styles.root;
 
+    const screen = document.createElement('div');
+    screen.style.cssText = styles.screen;
+    const bg = document.createElement('div'); bg.style.cssText = styles.bg; screen.appendChild(bg);
     const panel = document.createElement('div');
-    panel.style.cssText = styles.panel;
+    panel.style.cssText = styles.panel; screen.appendChild(panel);
 
     // Logo
     const logo = document.createElement('img');
@@ -116,30 +144,48 @@
       listEl.appendChild(btnEl);
 
       // Touch/Mouse
-      const onOver = () => setSel(i);
-      const onClick = () => activate(it.id);
+      const onOver = () => {
+        console.log('Menu: mouse over item', i);
+        setSel(i);
+      };
+      const onClick = async () => {
+        console.log('Menu: mouse click item', i, it.id);
+        await activate(it.id);
+      };
       btnEl.addEventListener('pointerenter', onOver);
       btnEl.addEventListener('click', onClick);
-      clickHandlers.push([btnEl, 'pointerenter', onOver], [btnEl, 'click', onClick]);
+      clickHandlers.push({ el: btnEl, onOver, onClick });
     });
 
-    // Hint (Back ohne Aktion im Menü)
+    // Hint
     const hint = document.createElement('div');
     hint.style.cssText = styles.hint;
-    hint.innerHTML = '↑/↓ oder W/S &nbsp;•&nbsp; A/Enter/Space = OK &nbsp;•&nbsp; Touch: Tippen';
+    hint.textContent = '↑/↓ W/S = NAV, ENTER/SPACE/A = OK';
     panel.appendChild(hint);
 
+    // CRT overlays
+    const scan = document.createElement('div'); scan.style.cssText = styles.scan; screen.appendChild(scan);
+    const vig  = document.createElement('div'); vig.style.cssText  = styles.vignette; screen.appendChild(vig);
+
     document.getElementById('app').appendChild(node);
-    node.appendChild(panel);
+    node.appendChild(screen);
+
     highlight();
+
+    // Activate WebAudio on first gesture
+    window.addEventListener('pointerdown', () => ensureAC(), { once:true });
+    window.addEventListener('keydown',     () => ensureAC(), { once:true });
   }
 
   function setSel(i) {
-    sel = (i + ITEMS.length) % ITEMS.length;
+    const newSel = (i + ITEMS.length) % ITEMS.length;
+    console.log('Menu: setSel from', sel, 'to', newSel);
+    sel = newSel; try { sfxBlip(); } catch {}
     highlight();
   }
 
   function highlight() {
+    if (!listEl) return;
     const children = Array.from(listEl.children);
     children.forEach((el, i) => {
       el.style.cssText = styles.item(i === sel);
@@ -147,6 +193,8 @@
   }
 
   async function activate(id) {
+    try { sfxBlob(); } catch {}
+    console.log('Menu: activating item with id:', id);
     switch (id) {
       case 'start':
         try { await Audio.fadeOutMusic?.(400); } catch {}
@@ -164,142 +212,142 @@
     }
   }
 
-  // ---------- Keyboard (Fallback, wenn kein zentrales Input aktiv) ----------
+  // ---------- Input Update Loop ----------
+  function inputLoop() {
+    if (!started) return;
+    
+    // CRITICAL: Call Input.tick() to process gamepad edges
+    if (window.Input && Input.tick) {
+      Input.tick();
+    }
+    
+    rafId = requestAnimationFrame(inputLoop);
+  }
+
+  // ---------- Fallback Keyboard Handler (if Input system fails) ----------
   function onKey(e) {
+    console.log('Menu: fallback keydown event:', e.code);
     switch (e.code) {
       case 'ArrowUp':
       case 'KeyW':
-        e.preventDefault(); setSel(sel - 1); break;
+        e.preventDefault();
+        moveUp();
+        break;
       case 'ArrowDown':
       case 'KeyS':
-        e.preventDefault(); setSel(sel + 1); break;
+        e.preventDefault();
+        moveDown();
+        break;
       case 'Enter':
       case 'Space':
-        e.preventDefault(); activate(ITEMS[sel].id); break;
+      case 'KeyA':
+        e.preventDefault();
+        activateCurrent();
+        break;
       case 'Escape':
-        e.preventDefault(); /* Im Menü: keine Aktion für Back */ break;
+        e.preventDefault();
+        break;
     }
   }
 
-  // ---------- Gamepad Poll (Fallback mit Edge-Detection) ----------
-  const gpPrev = { ok:false, back:false, up:false, down:false };
-  let lastMoveAt = 0;
+  // ---------- Lifecycle ----------
+  let usingInput = false;
+  let unsubs = [];
 
-  function btnEdge(now, prev) { return now && !prev; }
-
-  function pollGamepad(ts) {
-    const gp = navigator.getGamepads ? navigator.getGamepads()[0] : null;
-    if (gp && gp.connected) {
-      const dead = 0.25;
-      let yAxis = 0;
-      if (gp.axes && gp.axes.length > 1) yAxis = gp.axes[1] || 0;
-
-      // OK: Button 0 ODER 3
-      const okNow   = anyBtn(gp, [0, 3]);
-      // BACK: 1/2/8/9 → im Menü bewusst NO-OP
-      const backNow = anyBtn(gp, [1, 2, 8, 9]);
-      // D-Pad
-      const upNow   = anyBtn(gp, [12]);
-      const downNow = anyBtn(gp, [13]);
-
-      const okEdge   = btnEdge(okNow, gpPrev.ok);
-      const backEdge = btnEdge(backNow, gpPrev.back);
-      const upEdge   = btnEdge(upNow, gpPrev.up);
-      const downEdge = btnEdge(downNow, gpPrev.down);
-
-      const now = ts || performance.now();
-
-      // Navigation: D-Pad mit Edge, Stick mit Debounce
-      if (upEdge || (yAxis < -dead && now - lastMoveAt > 140)) {
-        setSel(sel - 1);
-        lastMoveAt = now;
-      } else if (downEdge || (yAxis > dead && now - lastMoveAt > 140)) {
-        setSel(sel + 1);
-        lastMoveAt = now;
-      } else if (okEdge) {
-        activate(ITEMS[sel].id);
-        lastMoveAt = now;
-      } else if (backEdge) {
-        // Im Menü: keine Navigation nach „oben“ – bewusst ignorieren
-        lastMoveAt = now;
-      }
-
-      // Save states
-      gpPrev.ok = okNow;
-      gpPrev.back = backNow;
-      gpPrev.up = upNow;
-      gpPrev.down = downNow;
-    }
-    rafId = requestAnimationFrame(pollGamepad);
+  // ---------- Helper ----------
+  function btn(gp, i, threshold = 0.5) {
+    const b = gp && gp.buttons && gp.buttons[i];
+    return !!(b && (b.pressed || b.value > threshold));
+  }
+  function anyBtn(gp, indices, threshold = 0.5) {
+    for (const i of indices) if (btn(gp, i, threshold)) return true;
+    return false;
   }
 
-  // ---------- Public State ----------
+  // --- Audio-Bridge ---
+  function applyAudioVolume(vol) {
+    try { if (Audio.setMasterVolume) return Audio.setMasterVolume(vol); } catch {}
+  }
+
   const Menu = {
     async show() {
       if (started) return;
       started = true;
+
       render();
 
-      // Musik sicherstellen (Intro-Musik läuft i. d. R. schon)
+      // Musik sicherstellen (Intro-Loop)
       try {
-        await Audio.init({ musicVolume: 0.8, sfxVolume: 1, pauseOnHidden: true });
-        await Audio.playMusic(INTRO_MUSIC, { loop: true });
-        // Neu: Options-Settings anwenden (Modul 9 / Storage)
-        try {
-          const muted = window.Storage ? Storage.getBool('audio:mute', false) : false;
-          const vol   = window.Storage ? Storage.getNumber('audio:volume', 0.8) : 0.8;
-          applyAudioMute(!!muted);
-          if (!muted) applyAudioVolume(vol);
-        } catch {}
+        await Audio.init?.({ musicVolume: 0.8, sfxVolume: 1, pauseOnHidden: true });
+        await Audio.playMusic?.(INTRO_MUSIC, { loop:true });
       } catch (e) {
-        log.warn('Menu: Musik nicht sofort gestartet (Gesture nötig?)', e);
+        console.warn('Menu: Audio init/play failed', e);
       }
 
-      // Neu: zentrales Input bevorzugen
-      if (window.Input && Input.bind) {
+      // Input bevorzugt über globales Input-Modul
+      if (window.Input && Input.bind && Input.enableKeyboard) {
         usingInput = true;
         try { Input.enableKeyboard(); } catch {}
-        unsubs.push(Input.bind('moveUp',   { down: () => setSel(sel - 1) }));
-        unsubs.push(Input.bind('moveDown', { down: () => setSel(sel + 1) }));
-        unsubs.push(Input.bind('fire',     { down: () => activate(ITEMS[sel].id) }));
-        // back im Menü absichtlich NO-OP
+
+        unsubs.push(Input.bind('moveUp',   { down: moveUp }));
+        unsubs.push(Input.bind('moveDown', { down: moveDown }));
+        unsubs.push(Input.bind('fire',     { down: activateCurrent }));
+
+        // Start Gamepad poll (falls dein Input-Package Poll braucht)
+        rafId = requestAnimationFrame(inputLoop);
       } else {
-        // Fallback: lokale Keyboard/Gamepad-Steuerung (Original)
-        usingInput = false;
+        // Fallback: Keyboard Listener
         keyHandler = onKey;
-        window.addEventListener('keydown', keyHandler);
-        gpPrev.ok = gpPrev.back = gpPrev.up = gpPrev.down = false;
-        lastMoveAt = 0;
-        rafId = requestAnimationFrame(pollGamepad);
+        document.addEventListener('keydown', keyHandler, true);
+        window.addEventListener('keydown', keyHandler, true);
       }
 
-      log.info('Menu.show');
+      console.log('Menu: Show complete');
     },
 
     async hide() {
-      // Neu: zentrale Input-Unsubs oder Fallback-Cleanup
+      if (!started) return;
+      started = false;
+
+      // Audio bleibt für Attract-Loop aktiv – kein FadeOut hier
+
+      // Cleanup Input
       if (usingInput) {
-        unsubs.splice(0).forEach(fn => { try { fn(); } catch {} });
+        unsubs.splice(0).forEach(fn => { 
+          try { fn(); } catch (e) { console.warn('Menu: Error unsubscribing input', e); } 
+        });
         try { Input.disableKeyboard(); } catch {}
       } else {
-        window.removeEventListener('keydown', keyHandler);
-        keyHandler = null;
-        if (rafId) cancelAnimationFrame(rafId);
+        // Cleanup local input
+        if (keyHandler) {
+          document.removeEventListener('keydown', keyHandler, true);
+          window.removeEventListener('keydown', keyHandler, true);
+          keyHandler = null;
+        }
+      }
+
+      // Cleanup click handlers
+      clickHandlers.forEach(({ el, onOver, onClick }) => {
+        try {
+          el.removeEventListener('pointerenter', onOver);
+          el.removeEventListener('click', onClick);
+        } catch {}
+      });
+      clickHandlers = [];
+
+      // Stop RAF
+      if (rafId) {
+        cancelAnimationFrame(rafId);
         rafId = null;
       }
 
-      // Click-Handler lösen
-      for (const [el, ev, fn] of clickHandlers) {
-        el.removeEventListener(ev, fn);
+      // Remove DOM
+      if (node && node.parentNode) {
+        node.parentNode.removeChild(node);
       }
-      clickHandlers = [];
-
-      // DOM abbauen
-      if (node && node.parentNode) node.parentNode.removeChild(node);
       node = listEl = null;
 
-      started = false;
-      log.info('Menu.hide');
+      console.log('Menu: Hide complete');
     }
   };
 

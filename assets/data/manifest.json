@@ -6,6 +6,10 @@
     "assets/audio/intro.mp3"
   ],
   "fonts": [
+    {
+      "family": "PressStart2P",
+      "url": "assets/fonts/PressStart2P-Regular.ttf"
+    }
   ],
   "data": [
   ]

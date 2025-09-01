@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+
+  <title>Rebound – Dev Skeleton</title>
+  <style>
+    :root { --bg:#0a0a0a; --fg:#e6e6e6; --hl:#35c2ff; --muted:#2a2a2a; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, Segoe UI, Roboto, Arial, sans-serif; }
+    #app { position: relative; height: 100%; width: 100%; overflow: hidden; }
+    .state { position: absolute; inset: 0; display: grid; place-items: center; }
+    .state h1 { margin: 0 0 6px; letter-spacing: .5px; }
+    .state small { color: #9aa0a6; }
+    #state-intro    { background: #0b1020; }
+    #state-menu     { background: #101b10; }
+    #state-game     { background: #1b1010; }
+    #state-highscore{ background: #101018; }
+    #state-options  { background: #161616; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- Utils -->
+  <script src="src/utils/logger.js"></script>
+  <script src="src/utils/device.js"></script>
+  <script src="src/utils/time.js"></script>
+
+  <!-- Preloader & Audio -->
+  <script src="src/preloader.js"></script>
+  <script src="src/audio.js"></script>
+
+  <!-- Core-Module (neu) -->
+  <script src="src/storage.js"></script>
+  <script src="src/input.js"></script>
+  <script src="src/router.js"></script>
+
+  <!-- States -->
+  <script src="src/intro.js"></script>
+  <script src="src/menu.js"></script>
+  <script src="src/highscore.js"></script>
+  <script src="src/options.js"></script>
+  <script src="src/gameplay/game.js"></script>
+
+  <!-- Bootstrap mit Preloader -->
+  <script>
+    (function () {
+      const app = document.getElementById('app');
+      Router.init({ appRoot: app });
+
+      Preloader.init({
+        manifestUrl: 'assets/data/manifest.json',
+        onReady: () => {
+          Router.goto('intro');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
+

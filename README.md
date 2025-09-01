@@ -1,4 +1,4 @@
-# TOBYTRONIC -- Universal Game Shell
+# Rebound -- Universal Game Shell
 
 A modular HTML5/JavaScript engine for retro-inspired browser games.\
 Goal: **Develop once -- drop any game into `game.js`.**

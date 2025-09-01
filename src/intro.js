@@ -1,24 +1,96 @@
 ;(() => {
-  // Intro-State: Vollbild-BG + horizontaler Bottom-Ticker (R→L, Single-Draw) + Musik
-  let node, tickerCanvas, ctx, rafId;
+  // Intro-State: 1024x768 Titelbild (zentriert, fix), Musik, Bottom-Ticker IN-BILD (20px ab Unterkante), CRT + Fade-In
+  let node, screenEl, tickerCanvas, ctx, rafId;
   let keyHandler, clickHandler, resizeHandler;
   let started = false, lastTs = 0;
 
   // Ticker/Text
-  let text = '', textWidth = 0, x = 0, y = 0;
-  let offscreen = null, offctx = null; // vorgerenderter Text als Bitmap
+  let offscreen = null;
+  const _tickerState = { x:0, y:0, text:'', textWidth:0 };
 
   const INTRO_BG    = 'assets/graphics/intro.png';
   const INTRO_MUSIC = 'assets/audio/intro.mp3';
 
+  // ---- CRT/Fade Styles (einmalig injizieren) ----
+  let stylesInjected = false;
+  function ensureCrtStyles() {
+    if (stylesInjected) return;
+    stylesInjected = true;
+    const css = `
+      :root{
+        --fade-duration: 900ms;
+        --scanline-opacity: .85;
+        --scanline-density: 3px;
+        --vignette-strength: .65;
+      }
+      @keyframes introFadeIn{
+        from{ opacity:0; transform:scale(1.01); }
+        to  { opacity:1; transform:scale(1.0); }
+      }
+      /* Vollbild-Bühne: dunkler Hintergrund, Center-Grid */
+      #state-intro {
+        position:absolute; inset:0; display:grid; place-items:center;
+        background:#000;
+      }
+      /* Fixe 1024x768 "CRT-Screen"-Fläche */
+      .intro-screen {
+        position:relative;
+        width:1024px; height:768px;
+        background-image:url('${INTRO_BG}');
+        background-repeat:no-repeat;
+        background-position:center center;
+        background-size:100% 100%; /* exakt 1024x768 */
+        image-rendering:auto;
+        filter:saturate(1.05) contrast(1.05) brightness(.98);
+        opacity:0; animation:introFadeIn var(--fade-duration) ease both;
+        box-shadow:0 10px 50px rgba(0,0,0,.6);
+        overflow:hidden; /* Canvas sauber einklippen */
+      }
+      /* CRT Overlays über gesamtem Viewport */
+      .scanlines{
+        position:absolute; inset:0; pointer-events:none; z-index:10;
+        background:linear-gradient(rgba(0,0,0,0) 96%, rgba(0,0,0,.27) 100%);
+        background-size:100% var(--scanline-density);
+        mix-blend-mode:multiply;
+        opacity:0; transition:opacity .25s ease;
+      }
+      body.crt-on .scanlines{ opacity: var(--scanline-opacity); }
+      .vignette{
+        position:absolute; inset:0; pointer-events:none; z-index:11;
+        background: radial-gradient(100% 70% at 50% 50%,
+                    #0000 0%, #0000 60%, rgba(0,0,0,var(--vignette-strength)) 100%);
+      }
+      .phosphor-glow{
+        position:absolute; inset:0; pointer-events:none; z-index:12;
+        box-shadow: inset 0 0 120px rgba(255,255,255,.06),
+                    inset 0 0 40px rgba(255,255,255,.05);
+        mix-blend-mode: screen;
+        opacity:.35;
+      }
+      /* Ticker IM BILD: absolute in der 1024x768-Fläche, 20px Abstand unten */
+      .intro-ticker {
+        position:absolute; left:0; right:0; bottom:20px;
+        width:1024px; height:48px; display:block; pointer-events:none; z-index:20;
+        margin:0 auto; /* sichert Zentrierung, falls Screen später skaliert würde */
+      }
+      @media (prefers-reduced-motion: reduce){
+        .intro-screen{ animation:none; opacity:1; }
+        .scanlines{ transition:none; }
+      }
+    `;
+    const tag = document.createElement('style');
+    tag.id = 'intro-crt-styles';
+    tag.textContent = css;
+    document.head.appendChild(tag);
+    document.body.classList.add('crt-on');
+  }
+
   // Ticker-Konfiguration
   const TICKER = {
-    speed: 160,                          // px/s nach links (CSS-Pixel)
-    font: '18px "Segoe UI", Roboto, system-ui, Arial, sans-serif',
-    lineHeight: 26,                      // CSS-Pixel
-    height: 48,                          // Canvas-Höhe in CSS-Pixeln
-    paddingX: 16,                        // seitlicher Innenabstand
-    bottomOffset: 20,                    // Abstand vom unteren Rand
+    speed: 160,
+    font: '18px "Press Start 2P", Roboto, system-ui, Arial, sans-serif',
+    height: 48,
+    paddingX: 16,
     shadow: true
   };
 
@@ -33,15 +105,15 @@
   const buildText = () => LINES.join('   •   ');
 
   function initTickerLayout() {
-    if (!ctx) return;
+    if (!ctx || !screenEl) return;
 
     const DPR = dpr();
-    const appRect = document.getElementById('app').getBoundingClientRect();
+    const screenRect = screenEl.getBoundingClientRect(); // 1024x768
 
-    // Größe des sichtbaren Ticker-Canvas
-    tickerCanvas.width  = Math.floor(appRect.width * DPR);
-    tickerCanvas.height = Math.floor(TICKER.height * DPR);
-    tickerCanvas.style.width  = appRect.width + 'px';
+    // Canvas exakt auf Screen-Breite
+    tickerCanvas.width  = Math.floor(screenRect.width * DPR);  // ≈ 1024 * DPR
+    tickerCanvas.height = Math.floor(TICKER.height * DPR);     // 48 * DPR
+    tickerCanvas.style.width  = screenRect.width + 'px';
     tickerCanvas.style.height = TICKER.height + 'px';
 
     // Zeichnen in CSS-Pixeln
@@ -50,22 +122,20 @@
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    text = buildText();
-    textWidth = Math.ceil(ctx.measureText(text).width); // CSS-Pixel
-    y = Math.floor(TICKER.height / 2);
+    const text = buildText();
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    const y = Math.floor(TICKER.height / 2);
 
-    // Offscreen-Canvas vorbereiten (in Gerätepixeln), Text EINMALIG rendern
+    // Offscreen neu bauen
     offscreen = document.createElement('canvas');
     offscreen.width  = Math.ceil(textWidth * DPR);
     offscreen.height = Math.ceil(TICKER.height * DPR);
-    offctx = offscreen.getContext('2d');
-
-    offctx.setTransform(DPR, 0, 0, DPR, 0, 0); // wieder in CSS-Pixeln denken
+    const offctx = offscreen.getContext('2d');
+    offctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     offctx.clearRect(0, 0, textWidth, TICKER.height);
     offctx.font = TICKER.font;
     offctx.textAlign = 'left';
     offctx.textBaseline = 'middle';
-
     if (TICKER.shadow) {
       offctx.fillStyle = 'rgba(0,0,0,0.7)';
       offctx.fillText(text, TICKER.paddingX + 1, y + 1);
@@ -73,39 +143,37 @@
     offctx.fillStyle = '#e6e6e6';
     offctx.fillText(text, TICKER.paddingX, y);
 
-    // Startposition: rechts außerhalb des sichtbaren Bereichs
-    x = appRect.width + TICKER.paddingX;
+    // Startposition: rechts außerhalb des sichtbaren BILD-Bereichs (1024px)
+    _tickerState.text = text;
+    _tickerState.textWidth = textWidth;
+    _tickerState.y = y;
+    _tickerState.x = screenRect.width + TICKER.paddingX; // ≈ 1024 + padding
   }
 
   function drawTickerFrame(dt) {
-    // Bewegung (rechts -> links)
-    x -= TICKER.speed * dt;
+    const s = _tickerState;
+    s.x -= TICKER.speed * dt;
 
-    // Wrap erst, wenn das letzte Zeichen komplett aus dem Bild ist
-    const canvasWidthCSS = tickerCanvas.width / dpr();
-    if (x + textWidth <= 0) {
-      x = canvasWidthCSS + TICKER.paddingX;
+    // Wrap innerhalb der 1024px
+    const canvasWidthCSS = tickerCanvas.width / dpr(); // entspricht screenEl.clientWidth
+    if (s.x + s.textWidth <= 0) {
+      s.x = canvasWidthCSS + TICKER.paddingX;
     }
 
-    // Clear + dunkles Band (für Lesbarkeit)
     ctx.clearRect(0, 0, tickerCanvas.width, tickerCanvas.height);
+
+    // dunkles Band (nur im Bild)
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0); // Band in Gerätepixeln zeichnen
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(0, 0, tickerCanvas.width, tickerCanvas.height);
     ctx.restore();
 
-    // Auf CSS-Pixel zurück
+    // Bitmap draw (in CSS-Pixeln)
     const DPR = dpr();
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.imageSmoothingEnabled = true;
-
-    // EINZEITIGE Kopie (Single-Draw) des Offscreen-Bitmaps
-    ctx.drawImage(
-      offscreen,
-      0, 0, offscreen.width, offscreen.height, // Quelle (Gerätepixel)
-      x, 0, textWidth, TICKER.height           // Ziel (CSS-Pixel)
-    );
+    ctx.drawImage(offscreen, 0, 0, offscreen.width, offscreen.height, s.x, 0, s.textWidth, TICKER.height);
   }
 
   function loop(ts) {
@@ -113,6 +181,7 @@
     const dt = (ts - lastTs) / 1000;
     lastTs = ts;
 
+    try { Input?.tick?.(); } catch {}
     drawTickerFrame(dt);
     rafId = requestAnimationFrame(loop);
   }
@@ -121,31 +190,38 @@
     async show() {
       if (started) return;
       started = true;
-      log.info('Intro.show (Bottom-Ticker Single-Draw)');
+      log.info('Intro.show (1024x768 + CRT + FadeIn + In-Screen-Ticker)');
 
-      // Container mit BG
+      ensureCrtStyles();
+
+      // Root
       node = document.createElement('div');
       node.id = 'state-intro';
       node.className = 'state';
-      node.style.cssText = `
-        position:absolute; inset:0;
-        background-image: url('${INTRO_BG}');
-        background-size: cover;
-        background-position: center;
-        background-repeat: no-repeat;
-      `;
 
-      // Ticker-Canvas unten mit Offset andocken
+      // Fixe 1024x768 "Screen"-Fläche, zentriert
+      screenEl = document.createElement('div');
+      screenEl.className = 'intro-screen';
+      node.appendChild(screenEl);
+
+      // Ticker (IM BILD, bottom:20px)
       tickerCanvas = document.createElement('canvas');
-      tickerCanvas.style.cssText = `
-        position:absolute; left:0; right:0; bottom:${TICKER.bottomOffset}px;
-        width:100%; height:${TICKER.height}px; display:block;
-        pointer-events:none;
-      `;
-      node.appendChild(tickerCanvas);
-      document.getElementById('app').appendChild(node);
+      tickerCanvas.className = 'intro-ticker';
+      // sicherstellen, dass die Breite 1024px ist, selbst wenn CSS geerbt:
+      tickerCanvas.style.width = '1024px';
+      tickerCanvas.style.height = TICKER.height + 'px';
+      screenEl.appendChild(tickerCanvas);
 
+      document.getElementById('app').appendChild(node);
       ctx = tickerCanvas.getContext('2d');
+
+      // CRT-Overlays auf dem Viewport (liegen über Screen & Ticker)
+      const scan = document.createElement('div'); scan.className = 'scanlines';
+      const vign = document.createElement('div'); vign.className = 'vignette';
+      const glow = document.createElement('div'); glow.className = 'phosphor-glow';
+      node.appendChild(scan);
+      node.appendChild(vign);
+      node.appendChild(glow);
 
       // Musik
       try {
@@ -163,7 +239,7 @@
       window.addEventListener('keydown', keyHandler);
       node.addEventListener('pointerdown', clickHandler);
 
-      // Resize/DPR
+      // Layout
       resizeHandler = () => initTickerLayout();
       window.addEventListener('resize', resizeHandler);
       initTickerLayout();
@@ -183,8 +259,8 @@
       rafId = null;
 
       if (node && node.parentNode) node.parentNode.removeChild(node);
-      node = tickerCanvas = ctx = null;
-      offscreen = offctx = null;
+      node = screenEl = tickerCanvas = ctx = null;
+      offscreen = null;
 
       started = false;
       log.info('Intro.hide');

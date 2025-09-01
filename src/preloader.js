@@ -1,11 +1,10 @@
 ;(() => {
   /**
    * Preloader
-   * - Lädt alle in manifest.json referenzierten Assets vor (Images, Audio, Fonts, Data).
-   * - Zeigt einen simplen Fortschrittsbalken.
-   * - Holt eine einmalige User-Geste (keydown / pointerdown / mousedown / touchstart),
-   *   um den AudioContext **sofort** via Audio.init() zu initialisieren (Policy-konform).
-   * - Ruft onReady() GENAU EINMAL auf, wenn alles fertig + Gesture vorhanden.
+   * - Loads all assets from manifest.json (images, audio, fonts, data).
+   * - Shows a styled progress UI (CRT + scanlines + top-down neon grid).
+   * - Captures a one-time user gesture to unlock WebAudio (policy-compliant).
+   * - Calls onReady() exactly once when assets are ready AND gesture happened.
    *
    * API:
    *   Preloader.init({ manifestUrl, onReady })
@@ -26,7 +25,7 @@
     progress.total = total;
     progress.percent = total ? Math.round((loaded / total) * 100) : 0;
     if (barInner) barInner.style.width = progress.percent + '%';
-    if (statusLine) statusLine.textContent = `Lade Assets… ${progress.loaded}/${progress.total} (${progress.percent}%)`;
+    if (statusLine) statusLine.textContent = `Loading assets… ${progress.loaded}/${progress.total} (${progress.percent}%)`;
     window.dispatchEvent(new CustomEvent('preloader:progress', { detail: { ...progress } }));
   }
 
@@ -35,28 +34,106 @@
     node.id = 'state-preloader';
     node.style.cssText = `
       position: absolute; inset: 0; display: grid; place-items: center;
-      background: #070b16; color: #e6e6e6; font: 14px/1.4 system-ui,Segoe UI,Roboto,Arial;
+      background: #0b0e14; color: #e8eef5;
+      font: 14px/1.4 "Press Start 2P","ArcadeClassic","Pixel Emulator","VT323",ui-monospace,monospace;
+      overflow: hidden;
     `;
+
     node.innerHTML = `
-      <div style="width: min(520px, 86vw); text-align:center;">
-        <h1 style="margin:0 0 8px; letter-spacing:.5px;">Ladevorgang</h1>
-        <div style="height:10px; background:#222; border-radius:8px; overflow:hidden; box-shadow:inset 0 0 0 1px #111;">
-          <div id="barInner" style="height:100%; width:0%; background:#35c2ff;"></div>
+      <style>
+        #state-preloader .wrap{position:relative; inset:0; width:100%; height:100%; display:grid; place-items:center}
+
+        /* Top-down neon grid (animated) */
+        #state-preloader .grid{
+          position:absolute; inset:0; z-index:0; opacity:.42;
+          background:
+            linear-gradient(#00ffff22 1px, transparent 1px),
+            linear-gradient(90deg, #00ffff22 1px, transparent 1px);
+          background-size:44px 44px;
+          filter: drop-shadow(0 0 6px #0ff);
+          animation: pre-grid-move 3.2s linear infinite;
+        }
+        @keyframes pre-grid-move{ to{ background-position:44px 44px, 44px 44px } }
+
+        /* CRT overlays */
+        #state-preloader .overlay{position:absolute; inset:0; pointer-events:none; z-index:2}
+        #state-preloader .vignette{
+          background: radial-gradient(120% 80% at 50% 50%, #0000 0%, #0000 58%, rgba(0,0,0,.7) 100%);
+        }
+        #state-preloader .scanlines{
+          background: linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px);
+          background-size: 100% 3px; mix-blend-mode: overlay; opacity:.28;
+          animation: pre-hum 6s linear infinite;
+        }
+        @keyframes pre-hum { 50%{ opacity:.34 } }
+
+        /* Content */
+        #state-preloader .content{position:relative; z-index:3; text-align:center; transform:translateY(-6vh)}
+        #state-preloader .logo{
+          width:min(320px,60vw); margin:0 0 16px;
+          filter: drop-shadow(0 0 18px #00eaff);
+          user-select:none; -webkit-user-drag:none;
+        }
+
+        /* Headings (same size for tagline + title) */
+        #state-preloader .tagline,
+        #state-preloader h1{
+          margin:0 0 12px; font-size:26px; letter-spacing:6px; line-height:1.1;
+          text-transform:uppercase;
+          color:#86f6ff;
+          text-shadow:0 0 6px #00eaff, 0 0 22px #00eaff;
+        }
+
+        /* Progress bar */
+        #state-preloader .bar{
+          width:min(540px,88vw); height:18px; margin:0 auto 10px; overflow:hidden;
+          background:#0b1119; border-radius:12px;
+          box-shadow: inset 0 0 0 2px #102332, 0 0 24px #00eaff65;
+        }
+        #state-preloader .fill{
+          height:100%; width:0%;
+          background: linear-gradient(90deg,#0ff 0%,#13a9ff 40%,#0ff 80%);
+          background-size:160% 100%;
+          animation: pre-scan 1.6s linear infinite;
+        }
+        @keyframes pre-scan{ to{ background-position:160% 0 } }
+
+        #state-preloader .status{ color:#b9dbff; text-shadow:0 0 6px #00eaff; margin-top:2px }
+        #state-preloader .hint{ color:#ffd7ff; margin-top:8px; animation: pre-blink 1.05s steps(1,end) infinite }
+        @keyframes pre-blink { 50%{ opacity:.2 } }
+
+        #state-preloader .btn{
+          margin-top:14px; padding:8px 16px; cursor:pointer;
+          border:2px solid #ffe36e; color:#ffe36e; background:transparent;
+          border-radius:10px; box-shadow:0 0 10px #ffe36e80; font: inherit;
+        }
+        #state-preloader .btn:hover{ background:#141820; color:#fff }
+      </style>
+
+      <div class="wrap">
+        <div class="grid"></div>
+
+        <div class="content">
+          <div class="tagline">SHALL WE PLAY A GAME?</div>
+          <img class="logo" src="assets/graphics/tobytronic.png" alt="TOBYTRONIC" />
+          <h1>LOADING</h1>
+
+          <div class="bar"><div id="barInner" class="fill"></div></div>
+          <div id="status" class="status">Initializing…</div>
+          <div id="hint" class="hint">Click/Tap or press a key to enable audio.</div>
+          <button id="retry" class="btn" style="display:none">Retry</button>
         </div>
-        <div id="status" style="margin:8px 0 6px; color:#9aa0a6;">Initialisiere…</div>
-        <div id="hint" style="margin:4px 0 10px; color:#cfcfcf;">
-          Klicke/Tippe oder drücke eine Taste, um Audio zu aktivieren.
-        </div>
-        <button id="retry" style="display:none; padding:6px 10px; border-radius:8px; background:#2a2a2a; color:#e6e6e6; border:1px solid #3a3a3a;">
-          Erneut versuchen
-        </button>
+
+        <div class="overlay scanlines"></div>
+        <div class="overlay vignette"></div>
       </div>
     `;
+
     q('#app').appendChild(node);
-    barInner = node.querySelector('#barInner');
+    barInner   = node.querySelector('#barInner');
     statusLine = node.querySelector('#status');
-    hintLine = node.querySelector('#hint');
-    retryBtn = node.querySelector('#retry');
+    hintLine   = node.querySelector('#hint');
+    retryBtn   = node.querySelector('#retry');
   }
 
   function removeUI() {
@@ -67,12 +144,12 @@
   function addGestureListeners(resolveOnce) {
     const optsActive = { passive: false, capture: true };
     const optsPassive = { passive: true, capture: true };
-    
+
     window.addEventListener('keydown', resolveOnce, optsPassive);
     window.addEventListener('pointerdown', resolveOnce, optsActive);
     window.addEventListener('mousedown', resolveOnce, optsActive);
     window.addEventListener('touchstart', resolveOnce, optsActive);
-    
+
     return () => {
       window.removeEventListener('keydown', resolveOnce, optsPassive);
       window.removeEventListener('pointerdown', resolveOnce, optsActive);
@@ -87,42 +164,24 @@
     let processing = false;
 
     const resolveOnce = (ev) => {
-      // Prevent multiple simultaneous executions
       if (gesture || processing) return;
       processing = true;
-      
-      try { 
-        ev?.preventDefault?.(); 
-      } catch {}
-      try { 
-        ev?.stopPropagation?.(); 
-      } catch {}
+
+      try { ev?.preventDefault?.(); } catch {}
+      try { ev?.stopPropagation?.(); } catch {}
 
       log.info('User gesture detected, initializing audio...');
 
-      // Remove listeners immediately to prevent duplicate calls
-      if (unsubscribe) { 
-        try { 
-          unsubscribe(); 
-          unsubscribe = null;
-        } catch {} 
-      }
+      if (unsubscribe) { try { unsubscribe(); unsubscribe = null; } catch {} }
 
-      // Create AudioContext SYNCHRONOUSLY within the user gesture
-      let audioInitialized = false;
       try {
-        // First, try to create/resume AudioContext directly
         if (window.__AUDIO_CTX__) {
-          // If context already exists, resume it
           if (window.__AUDIO_CTX__.state === 'suspended') {
             window.__AUDIO_CTX__.resume().then(() => {
               log.info('Existing AudioContext resumed');
-            }).catch(e => {
-              log.warn('AudioContext resume failed:', e);
-            });
+            }).catch(e => log.warn('AudioContext resume failed:', e));
           }
         } else {
-          // Create new AudioContext synchronously
           try {
             window.__AUDIO_CTX__ = new (window.AudioContext || window.webkitAudioContext)();
             log.info('New AudioContext created synchronously');
@@ -131,31 +190,22 @@
           }
         }
 
-        // Now call Audio.init() asynchronously, but the context is already created
         if (window.Audio && typeof Audio.init === 'function') {
           Audio.init({ musicVolume: 0.8, sfxVolume: 1, pauseOnHidden: true })
-            .then(() => {
-              log.info('Audio.init() completed successfully');
-              audioInitialized = true;
-            })
-            .catch(e => {
-              log.warn('Audio.init() failed:', e);
-            });
+            .then(() => log.info('Audio.init() completed successfully'))
+            .catch(e => log.warn('Audio.init() failed:', e));
         }
-        
-        if (hintLine) hintLine.textContent = 'Audio aktiviert ✓';
+
+        if (hintLine) hintLine.textContent = 'Audio enabled ✓';
       } catch (e) {
         log.warn('Audio initialization failed during gesture:', e);
-        if (hintLine) hintLine.textContent = 'Audio-Initialisierung fehlgeschlagen';
+        if (hintLine) hintLine.textContent = 'Audio initialization failed';
       }
 
-      // Set gesture flag immediately after synchronous audio setup
       gesture = true;
       processing = false;
 
       window.dispatchEvent(new CustomEvent('preloader:gesture', { detail: { gesture: true } }));
-      
-      // Falls Assets bereits fertig: Abschluss versuchen
       finishIfReady();
     };
 
@@ -177,7 +227,7 @@
     });
   }
 
-  // Audio-Vorladen: nur Cache anwärmen – Abspielen/Decoding macht audio.js
+  // Warm up cache for audio (decoding/playback is handled in audio.js)
   async function cacheFetch(src) {
     const res = await fetch(src, { cache: 'force-cache' });
     if (!res.ok) throw new Error(`fetch failed: ${src}`);
@@ -225,8 +275,7 @@
 
     await Promise.all(tasks);
     assetsReady = true;
-    
-    // Check if we can finish now
+
     finishIfReady();
   }
 
@@ -235,16 +284,16 @@
     waitForGestureOnce();
 
     try {
-      if (statusLine) statusLine.textContent = 'Manifest laden…';
+      if (statusLine) statusLine.textContent = 'Loading manifest…';
       const manifest = await loadManifest(cfg.manifestUrl);
 
-      if (statusLine) statusLine.textContent = 'Assets laden…';
+      if (statusLine) statusLine.textContent = 'Loading assets…';
       await loadAll(manifest);
 
-      if (statusLine) statusLine.textContent = 'Bereit.';
+      if (statusLine) statusLine.textContent = 'Ready.';
     } catch (err) {
       log.error('Preloader error', err);
-      if (statusLine) statusLine.textContent = 'Fehler beim Laden.';
+      if (statusLine) statusLine.textContent = 'Loading failed.';
       if (retryBtn) {
         retryBtn.style.display = 'inline-block';
         retryBtn.onclick = () => {
@@ -260,23 +309,17 @@
   }
 
   function finishIfReady() {
-    // Prevent multiple calls to onReady
     if (onReadyCalled) return;
-    
-    // Warte bis sowohl Assets fertig UND Geste erfolgt ist
+
     if (!assetsReady || !gesture) {
-      if (!gesture && statusLine) {
-        statusLine.textContent = 'Warte auf Audio-Geste…';
-      }
+      if (!gesture && statusLine) statusLine.textContent = 'Waiting for audio gesture…';
       return;
     }
-    
-    // Mark as called to prevent duplicates
+
     onReadyCalled = true;
-    
+
     log.info('Preloader finished - calling onReady');
-    
-    // Cleanup & Übergabe
+
     removeUI();
     window.dispatchEvent(new Event('preloader:ready'));
     if (typeof cfg.onReady === 'function') {
@@ -296,3 +339,4 @@
 
   window.Preloader = Preloader;
 })();
+
